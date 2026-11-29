@@ -103,6 +103,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/02_baseline.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/03_bm25.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/04_search_fields.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
+docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
 ```
 
 | Lesson | File | What it shows |
@@ -111,6 +112,19 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
 | 03 | `db/03_bm25.sql` | BM25 index with pg_textsearch: ranked top-k results, rare words weigh more |
 | 04 | `db/04_search_fields.sql` | Making titles count: four ways to combine title and body, compared side by side |
 | 04b | `db/04b_title_weight.sql` | Tuning how much the title counts, using body + title candidates |
+| 05 | `db/05_keyword_search.sql` | Final keyword search: drops unused indexes, creates `search_keyword()` with highlighted snippets |
+
+## Keyword search
+
+After lesson 05 the database has a `search_keyword()` function:
+
+```sql
+SELECT title, score, snippet FROM search_keyword('Apollo 13');           -- top 10
+SELECT title FROM search_keyword('volcano', k => 5, title_weight => 0);   -- body-only ranking
+```
+
+Ranking: top 100 candidates from the body BM25 index plus top 100 from the title BM25 index,
+re-ranked by `body_score + 0.5 * title_score` (lower is better). Snippets mark matched words with `[[ ]]`.
 
 ## Status
 
