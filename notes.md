@@ -141,3 +141,75 @@ A: The scores are built into the index, so it reads results in best-first order 
 
 **Q: Do we still need the GIN index?**\
 A: No. `pg_textsearch` can also do exact filtering with `@@` through the BM25 index, so the GIN index only takes disk space. It is dropped in lesson 04.
+
+## Lesson 04: Searching Title + Body (Flashcards)
+
+**Q: What was the problem with indexing only the body?**\
+A: Title matches were ignored, so "Apollo 13" ranked 5th for its own name.
+
+**Q: Which four versions were compared?**\
+A:
+- **A:** body only.
+- **B:** title + body glued together into one index.
+- **C:** the title repeated 3 times + body.
+- **D:** body and title scored *separately*, then combined: `body_score + w × title_score`.
+
+**Q: Which version won, and why did C barely help?**\
+A: **D.** BM25 scores a text as one blob and penalizes long texts, so a 2–3 word title gets drowned out by a long body, even when it's repeated. Scoring the title on its own lets a matching title stand out. It is the only version that put "Apollo 13" and "Volcano" first.
+
+**Q: What is an expression index?**\
+A: An index built over an expression, such as `(title || ' ' || body)`, instead of a column, so no extra copy of the text is stored. A query must repeat the **exact same expression** for Postgres to use it.
+
+**Q: Why does D need a candidate step?**\
+A: An index can only return rows in the order of the **one score it was built for**. D's combined score is calculated at query time, so no index knows its order. Without a candidate step, D would have to score all 241k articles.
+
+**Q: What is "retrieve, then re-rank"?**\
+A: 1. Ask an index for a short list of likely candidates (fast). 2. Compute the expensive score only for those candidates. Almost every search engine works this way.
+
+**Q: What does re-ranking cost?**\
+A: About 100 ms instead of about 1 ms, because scoring a candidate outside an index scan re-reads its full text.
+
+## Lesson 04b: Tuning the Title Weight (Flashcards)
+
+**Q: What is the trade-off in the title weight `w`?**\
+A: It is a dial between two kinds of search:
+- **Title searches** ("Apollo 13") need a high `w`.
+- **Topic searches** ("jazz trumpet new orleans") break with a high `w`, because one shared title word wins (Trumpet, Jazz, Utah Jazz).
+
+**Q: Which weight was chosen, and how?**\
+A: **0.5**, the smallest weight that still gets the title searches right. At 0.5 the title breaks ties but doesn't win on its own.
+
+**Q: Where do the candidates come from now?**\
+A: The top 100 from the **body index** `UNION` the top 100 from the **title index**, instead of index B.
+- The scoring needs the body and title indexes anyway, for their separate statistics, so this uses **2 indexes instead of 3** and saves 107 MB.
+- It catches title matches that B's diluted ranking misses.
+- The cost is re-scoring up to 200 rows instead of 100, usually fewer because the lists overlap.
+- `UNION` (not `UNION ALL`) removes the articles found by both.
+
+**Q: What can't keyword search fix?**\
+A:
+- **Meaning:** "animals that make their own light" never finds *Bioluminescence*, because the article uses different words. "animals" is even stemmed to `anim` and matches "Animator". Semantic search fills this gap.
+- **Near-ties:** "Albert Einstein Square" beats "Albert Einstein", because its short body is focused on Einstein. A possible fix is a bonus for an exact title match.
+
+## Lesson 05: Final Keyword Search Function (Flashcards)
+
+**Q: Which indexes were kept and which were dropped?**\
+A: Kept: `articles_body_bm25` and `articles_title_bm25`. Dropped: GIN, B and C, which freed about **326 MB**.
+
+**Q: What is `search_keyword()`, and why is it a stored function?**\
+A: The final search, stored permanently in the database: `search_keyword(q, k, title_weight, pool)`. Any client (psql, FastAPI) can call it with `SELECT * FROM search_keyword('...')`. Its parameters have defaults, and `pool` sets the number of candidates per index: lower is faster.
+
+**Q: Which edge cases does it handle?**\
+A:
+- **No word matches:** the score is 0, so those rows are filtered out (`score < 0`) instead of returning random rows.
+- **Empty query:** returns nothing instead of an error.
+- **Ties:** sorted by `score, id`, so the result order is always the same.
+
+**Q: How are snippets made?**\
+A: `ts_headline()` picks the passages that contain the query words and marks each match. To highlight every query word, even when some are missing, the `&` (AND) in the tsquery is swapped for `|` (OR). Snippets re-read the body, so they're built only for the final `k` rows.
+
+**Q: Why mark matches with `[[ ]]` instead of `<b>` tags?**\
+A: Article text is **untrusted**. The frontend escapes the text first and only then turns `[[ ]]` into highlighting, which prevents **HTML injection (XSS)**.
+
+**Q: What does `STABLE` mean on a function?**\
+A: The function doesn't modify the database and returns the same result for the same inputs within one query, which lets the planner optimize calls to it.
