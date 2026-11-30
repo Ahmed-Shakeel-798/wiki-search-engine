@@ -94,6 +94,18 @@ python scripts/load.py                # all 241,787 articles
 
 Safe to re-run: articles already in the table are skipped.
 
+### 6. Embed the longest articles
+
+Embeds title + first 1,500 characters of the 25,000 longest articles (plus "Bioluminescence" and "Volcano")
+with `all-MiniLM-L6-v2`, running locally on the CPU, and stores the vectors in `articles.embedding`.
+
+```bash
+python scripts/embed.py --limit 500   # quick test
+python scripts/embed.py               # all 25,000 (roughly 10-20 minutes on a laptop CPU)
+```
+
+Safe to stop and re-run: it continues where it left off.
+
 ## Lessons
 
 Each lesson is a SQL file in `db/` that prints its results with timings. Run them in order:
