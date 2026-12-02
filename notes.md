@@ -213,3 +213,74 @@ A: Article text is **untrusted**. The frontend escapes the text first and only t
 
 **Q: What does `STABLE` mean on a function?**\
 A: The function doesn't modify the database and returns the same result for the same inputs within one query, which lets the planner optimize calls to it.
+
+## Embeddings: Semantic Search Basics (Flashcards)
+
+**Q: How is a local embedding model different from the OpenAI embeddings API?**\
+A: The model (`all-MiniLM-L6-v2`) is downloaded once from **Hugging Face** and then runs on your own CPU. It's free, nothing is sent over the internet, and there are no rate limits. The trade-off is a smaller, weaker model than OpenAI's.
+
+**Q: What do Hugging Face, sentence-transformers, PyTorch and NumPy each do?**\
+A:
+- **Hugging Face:** a site like GitHub, but for AI models and datasets.
+- **sentence-transformers:** the library that loads the model and runs `model.encode()`.
+- **PyTorch:** runs the neural network underneath.
+- **NumPy:** the array format the vectors come back in, used for maths on them in Python.
+
+**Q: What does `model.encode(text)` do, step by step?**\
+A:
+1. **Tokenize:** splits the text into word pieces ("fireflies" → `fire` + `##flies`) and maps each piece to an ID.
+2. **Network:** outputs one 384-number vector *per token*. Each token's vector depends on its context.
+3. **Pooling:** averages the token vectors into one vector for the whole text.
+4. **Normalize:** scales the vector to length 1.
+
+**Q: Can you tokenize the text yourself and pass the tokens to the model?**\
+A: Yes, but the **tokenizer must come from the same model**. Token IDs mean different word pieces to different models.
+
+**Q: What is cosine similarity, and how does it relate to cosine distance?**\
+A: Cosine similarity measures how closely two vectors point in the same direction. For vectors of length 1, it's simply the **dot product**. pgvector's `<=>` operator returns **cosine distance** = `1 − similarity`, so smaller means closer.
+
+**Q: What does semantic search do that keyword search can't?**\
+A: It matches **meaning, not words**. "animals that make their own light" finds *Bioluminescence* even though they share no words. It is fuzzy, though: it can be fooled by surface overlap such as "Light pollution". That's why it's combined with BM25.
+
+**Q: Why embed only the title + start of each article?**\
+A:
+1. The model reads at most **256 tokens** (about 200 words) and silently cuts off the rest.
+2. Averaging a whole long article gives a blurry vector that is close to every topic and very close to none.
+3. A Wikipedia article's lead section is already a summary of the article.
+4. It's faster: embedding time grows faster than the text length.
+
+**Q: What is lost by embedding only the start, and how is that fixed?**\
+A: Topics mentioned only deep in an article are invisible to semantic search. BM25 still reads the full body, which helps in hybrid search. The full fix is **chunking**: embed many passages per article.
+
+**Q: How does `embed.py` work?**\
+A:
+- **Cohort:** the 25k longest articles. It selects the cohort *first*, then skips articles that already have a vector, so a re-run doesn't drift onto new articles.
+- **Batches:** 64 articles per `model.encode()` call, which is much faster than one call per article.
+- **Trim in SQL:** `left(body, 1500)` trims the text inside Postgres, so whole articles never travel over the connection.
+- **Resumable:** each batch is committed immediately, and `UPDATE ... WHERE embedding IS NULL` never overwrites a vector. A crash loses nothing, and a re-run continues where it stopped.
+
+## Lesson 06: HNSW Vector Index (Flashcards)
+
+**Q: Why does the vector column need an index?**\
+A: Without one, search is **exact (brute force)**: compute the distance to *every* vector, sort, then take the top k. That's always correct, but slow at scale. A **B-tree can't help**, because 384-dimensional points can't be sorted along one line.
+
+**Q: How does HNSW work?**\
+A: **HNSW (Hierarchical Navigable Small World)** is a graph in which every vector is linked to its nearest neighbours, across layers from sparse to dense. A search starts in the sparse top layer, keeps hopping to whichever neighbour is closer to the query, and drops down a layer when it can't get closer. It visits a few hundred nodes instead of all of them.
+
+**Q: What is the trade-off with HNSW?**\
+A: It is **approximate**: much faster, but it can occasionally miss a true neighbour. Accuracy is measured as **recall**: how many of the true top k the index returned.
+
+**Q: What are HNSW's settings?**\
+A:
+- `vector_cosine_ops`: builds the graph for cosine distance, so it serves `<=>` queries.
+- `m`: links per node.
+- `ef_construction`: how carefully neighbours are chosen during the build.
+- `hnsw.ef_search`: candidates tracked during a query. Higher means better recall but slower queries.
+
+**Q: What were the results?**\
+A: Exact search took about 35 ms (`Seq Scan` + `Sort`). With HNSW it took about 0.5 ms (`Index Scan`, no `Sort`), roughly **70× faster**. Recall was 10/10 at every `ef_search` value. At 25k vectors the graph rarely errs; tuning matters at millions of vectors. The index takes about 49 MB.
+
+**Q: What were the gotchas?**\
+A:
+- **Docker shared memory:** containers get only 64 MB by default, so the index build failed with "No space left on device". The fix was `shm_size: 1gb` in `docker-compose.yml`.
+- **The query vector must be a fixed value:** a vector taken from a subquery stops Postgres from using the index, so it silently runs an exact search. Pass the vector in as a parameter, which is how the app will send it.
