@@ -4,6 +4,9 @@ services:
     # Pinned by digest: PostgreSQL 17.11, pg_textsearch 1.5.1, pgvector 0.8.7.
     image: timescale/timescaledb-ha:pg17@sha256:e801086738f54cd32949baae7c78033fb774bca3c3abb50e1af59a72caf745e9
     container_name: wiki-search-db
+    # Docker's default /dev/shm is 64 MB. Parallel index builds (HNSW in lesson 06) share
+    # their working memory through it and fail with "No space left on device" if it's too small.
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}

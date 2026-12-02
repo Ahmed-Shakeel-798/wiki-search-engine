@@ -116,6 +116,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/03_bm25.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/04_search_fields.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
+docker exec wiki-search-db psql -U postgres -d wiki -f /db/06_vector_index.sql
 ```
 
 | Lesson | File | What it shows |
@@ -125,6 +126,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
 | 04 | `db/04_search_fields.sql` | Making titles count: four ways to combine title and body, compared side by side |
 | 04b | `db/04b_title_weight.sql` | Tuning how much the title counts, using body + title candidates |
 | 05 | `db/05_keyword_search.sql` | Final keyword search: drops unused indexes, creates `search_keyword()` with highlighted snippets |
+| 06 | `db/06_vector_index.sql` | HNSW vector index: exact vs approximate search, recall vs `ef_search` (needs `scripts/embed.py` first) |
 
 ## Keyword search
 
