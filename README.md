@@ -118,6 +118,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/06_vector_index.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/07_semantic_search.sql
+docker exec wiki-search-db psql -U postgres -d wiki -f /db/08_hybrid_search.sql
 ```
 
 | Lesson | File | What it shows |
@@ -129,6 +130,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/07_semantic_search.sq
 | 05 | `db/05_keyword_search.sql` | Final keyword search: drops unused indexes, creates `search_keyword()` with highlighted snippets |
 | 06 | `db/06_vector_index.sql` | HNSW vector index: exact vs approximate search, recall vs `ef_search` (needs `scripts/embed.py` first) |
 | 07 | `db/07_semantic_search.sql` | Final semantic search: creates `search_semantic()` |
+| 08 | `db/08_hybrid_search.sql` | Hybrid search: reciprocal rank fusion of keyword and semantic results, tuned on real queries |
 
 ## Keyword search
 
@@ -144,10 +146,11 @@ re-ranked by `body_score + 0.5 * title_score` (lower is better). Snippets mark m
 
 ## Searching from the command line
 
-After lessons 05 and 07:
+After lessons 05, 07 and 08:
 
 ```bash
-python scripts/search.py "animals that make their own light"            # keyword and semantic side by side
+python scripts/search.py "animals that make their own light"            # hybrid (default)
+python scripts/search.py "animals that make their own light" --mode all  # keyword, semantic and hybrid
 python scripts/search.py "Apollo 13" --mode keyword -k 5
 python scripts/search.py "jazz trumpet new orleans" --mode semantic
 ```

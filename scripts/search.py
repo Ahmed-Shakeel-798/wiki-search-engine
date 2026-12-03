@@ -1,11 +1,11 @@
-"""Search from the command line: semantic, keyword, or both side by side.
+"""Search from the command line: hybrid (default), keyword, semantic, or all three.
 
 Usage:
-    python scripts/search.py "animals that make their own light"
+    python scripts/search.py "animals that make their own light"          # hybrid
     python scripts/search.py "Apollo 13" --mode keyword
-    python scripts/search.py "jazz trumpet new orleans" --mode both -k 5
+    python scripts/search.py "jazz trumpet new orleans" --mode all -k 5    # compare all three
 
-Needs lessons 05 (search_keyword) and 07 (search_semantic) to have been run.
+Needs lessons 05 (search_keyword), 07 (search_semantic) and 08 (search_hybrid).
 """
 import argparse
 import time
@@ -16,21 +16,34 @@ from pgvector.psycopg import register_vector
 from settings import DATABASE_URL, load_model
 
 
-def semantic(conn, model, query: str, k: int):
-    # Step 1 (Python): text -> query vector, with the SAME model the articles were embedded with.
-    # normalize_embeddings=True: unit length, like the stored vectors.
+def embed_query(model, query: str):
+    """Python's half of semantic search: text -> query vector.
+
+    Same model as the articles; normalize_embeddings=True gives unit length, like the stored vectors.
+    """
     started = time.perf_counter()
     q_vec = model.encode(query, normalize_embeddings=True)
-    embed_ms = (time.perf_counter() - started) * 1000
+    return q_vec, (time.perf_counter() - started) * 1000
 
-    # Step 2 (Postgres): nearest stored vectors via the HNSW index.
+
+def semantic(conn, q_vec, k: int):
+    # Postgres's half: nearest stored vectors via the HNSW index.
     # register_vector (in main) lets us pass the numpy array straight in as a `vector`.
     started = time.perf_counter()
     rows = conn.execute(
         "SELECT title, similarity, snippet FROM search_semantic(%s, %s)", (q_vec, k)
     ).fetchall()
-    db_ms = (time.perf_counter() - started) * 1000
-    return rows, f"embed query {embed_ms:.0f} ms + database {db_ms:.0f} ms"
+    return rows, (time.perf_counter() - started) * 1000
+
+
+def hybrid(conn, query: str, q_vec, k: int):
+    # Both halves at once: the text for keyword search AND the vector for semantic search.
+    started = time.perf_counter()
+    rows = conn.execute(
+        "SELECT title, rrf, keyword_rank, semantic_rank, snippet FROM search_hybrid(%s, %s, %s)",
+        (query, q_vec, k),
+    ).fetchall()
+    return rows, (time.perf_counter() - started) * 1000
 
 
 def keyword(conn, query: str, k: int):
@@ -38,7 +51,11 @@ def keyword(conn, query: str, k: int):
     rows = conn.execute(
         "SELECT title, score, snippet FROM search_keyword(%s, %s)", (query, k)
     ).fetchall()
-    return rows, f"database {(time.perf_counter() - started) * 1000:.0f} ms"
+    return rows, (time.perf_counter() - started) * 1000
+
+
+def short(snippet: str) -> str:
+    return " ".join(snippet.split())[:160]  # collapse newlines, keep it short
 
 
 def show(label: str, rows, timing: str, score_name: str):
@@ -47,31 +64,52 @@ def show(label: str, rows, timing: str, score_name: str):
         print("  (no results)")
     for i, (title, score, snippet) in enumerate(rows, 1):
         print(f"{i:>2}. {title}   [{score_name} {score:.3f}]")
-        print(f"    {' '.join(snippet.split())[:160]}")  # collapse newlines, keep it short
+        print(f"    {short(snippet)}")
+
+
+def show_hybrid(rows, timing: str):
+    print(f"\n== Hybrid (RRF)  ({timing}) ==")
+    if not rows:
+        print("  (no results)")
+    for i, (title, rrf, kw_rank, sem_rank, snippet) in enumerate(rows, 1):
+        # "-" = that method didn't find this article in its top candidates.
+        kw = f"#{kw_rank}" if kw_rank else "-"
+        sem = f"#{sem_rank}" if sem_rank else "-"
+        print(f"{i:>2}. {title}   [rrf {rrf:.4f} | keyword {kw}, semantic {sem}]")
+        print(f"    {short(snippet)}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Search the Wikipedia articles.")
     parser.add_argument("query")
-    parser.add_argument("--mode", choices=["semantic", "keyword", "both"], default="both")
+    parser.add_argument("--mode", choices=["hybrid", "keyword", "semantic", "all"], default="hybrid")
     parser.add_argument("-k", type=int, default=10, help="number of results")
     args = parser.parse_args()
+    modes = ["keyword", "semantic", "hybrid"] if args.mode == "all" else [args.mode]
 
     with psycopg.connect(DATABASE_URL) as conn:
         register_vector(conn)
 
-        if args.mode in ("keyword", "both"):
-            rows, timing = keyword(conn, args.query, args.k)
+        if "keyword" in modes:
+            rows, db_ms = keyword(conn, args.query, args.k)
             # Keyword scores are negative BM25 (lower = better); semantic is similarity (higher = better).
-            show("Keyword (BM25)", rows, timing, "score")
+            show("Keyword (BM25)", rows, f"database {db_ms:.0f} ms", "score")
 
-        if args.mode in ("semantic", "both"):
-            # Loading the model takes a few seconds: that's a one-off cost per run of this script.
+        if "semantic" in modes or "hybrid" in modes:
+            # Loading the model takes a few seconds: a one-off cost per run of this script.
             # The FastAPI app will load it once at startup, so each search only pays the
-            # "embed query" time (a few milliseconds).
+            # "embed query" time.
             model = load_model()
-            rows, timing = semantic(conn, model, args.query, args.k)
-            show("Semantic (vectors)", rows, timing, "similarity")
+            q_vec, embed_ms = embed_query(model, args.query)
+
+            if "semantic" in modes:
+                rows, db_ms = semantic(conn, q_vec, args.k)
+                show("Semantic (vectors)", rows,
+                     f"embed query {embed_ms:.0f} ms + database {db_ms:.0f} ms", "similarity")
+
+            if "hybrid" in modes:
+                rows, db_ms = hybrid(conn, args.query, q_vec, args.k)
+                show_hybrid(rows, f"embed query {embed_ms:.0f} ms + database {db_ms:.0f} ms")
 
 
 if __name__ == "__main__":
