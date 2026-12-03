@@ -284,3 +284,39 @@ A: Exact search took about 35 ms (`Seq Scan` + `Sort`). With HNSW it took about 
 A:
 - **Docker shared memory:** containers get only 64 MB by default, so the index build failed with "No space left on device". The fix was `shm_size: 1gb` in `docker-compose.yml`.
 - **The query vector must be a fixed value:** a vector taken from a subquery stops Postgres from using the index, so it silently runs an exact search. Pass the vector in as a parameter, which is how the app will send it.
+
+## Lesson 07: Semantic Search Function (Flashcards)
+
+**Q: How is the work split between Python and Postgres?**\
+A: **Python** embeds the user's query into a vector, because Postgres can't run the model. **Postgres** finds the nearest stored vectors using the HNSW index, via `search_semantic(query_vector, k)`.
+
+**Q: Why keep the model name in one shared `settings.py` file?**\
+A: Queries and articles must be embedded by **exactly the same model** (and the same pinned version), or their vectors can't be compared. Keeping the name in one place stops them drifting apart.
+
+**Q: What is the `ef_search` gotcha?**\
+A: HNSW can return **at most `ef_search` rows**, which defaults to 40, so asking for 50 results silently gives you 40. The function sets `SET hnsw.ef_search = 100` for its own duration only.
+
+**Q: What does `search_semantic()` return?**\
+A: **Similarity** = `1 − distance`, which is easier to read because higher is better. Its snippet is the start of the body, the same text the article's vector was made from. Semantic search has no "matched words" to highlight.
+
+**Q: Where does semantic search lose to keyword search?**\
+A:
+- **Coverage:** only the 25k longest articles have vectors, so short ones like *Louis Armstrong* are invisible to it.
+- **Exact names and numbers:** "Apollo 13" sits close to every Apollo mission. Embeddings capture topics, not identifiers.
+
+**Q: Where does semantic search win?**\
+A: When the query describes the meaning without using the article's words. For example, "animals that make their own light" finds *Bioluminescence*, where keyword search returns *Animator*.
+
+**Q: Why is hybrid search the next step?**\
+A: Each method fails where the other is strong:
+
+| | Keyword (BM25) | Semantic |
+|---|---|---|
+| Names, numbers, exact terms | ✅ | ❌ |
+| Meaning without shared words | ❌ | ✅ |
+| Coverage | all 241k | 25k longest |
+
+Merging both result lists, for example with **reciprocal rank fusion**, covers each method's blind spots.
+
+**Q: Where does the query time go?**\
+A: Loading the model takes a few seconds, once. After that, embedding a query takes about 10–200 ms and the database part under 10 ms. The FastAPI app loads the model **once at startup**, so each search pays only the embedding time.
