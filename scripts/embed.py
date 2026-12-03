@@ -8,19 +8,14 @@ Safe to stop (Ctrl+C) and re-run: every batch is saved as it finishes,
 and a re-run only embeds articles that don't have a vector yet.
 """
 import argparse
-import os
 import time
-from pathlib import Path
 
 import psycopg
-from dotenv import load_dotenv
 from pgvector.psycopg import register_vector  # teaches psycopg to send numpy arrays as `vector`
-from sentence_transformers import SentenceTransformer
 
-# Same model and revision as scripts/embed_demo.py. Queries MUST later be embedded with
-# exactly this model too, or their vectors won't be comparable with the stored ones.
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-MODEL_REVISION = "c9745ed1d9f207416be6d2e6f8de32d1f16199bf"
+# Model name, revision and database URL live in scripts/settings.py, shared with search.py,
+# so articles and queries are always embedded by exactly the same model.
+from settings import DATABASE_URL, MODEL_NAME, load_model
 
 # How much of each article we embed (see the "why only the start" discussion):
 # the model reads at most 256 tokens, and ~1,500 characters is about that much.
@@ -29,11 +24,6 @@ BODY_CHARS = 1500
 # Two articles we always embed, even if they aren't among the longest,
 # because we use them as test cases ("animals that make their own light" -> Bioluminescence).
 ALWAYS_INCLUDE = ("Bioluminescence", "Volcano")
-
-ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/wiki")
-
 
 def document_text(title: str, body_start: str) -> str:
     """The exact text we turn into a vector: the title, a newline, then the start of the body.
@@ -93,7 +83,7 @@ def main():
 
         # Loading the model takes a few seconds (and downloads it on the very first run).
         print(f"Loading {MODEL_NAME}...")
-        model = SentenceTransformer(MODEL_NAME, revision=MODEL_REVISION, device="cpu")
+        model = load_model()
 
         started = time.perf_counter()
         for start in range(0, len(ids), args.batch_size):

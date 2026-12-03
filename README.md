@@ -117,6 +117,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/04_search_fields.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/06_vector_index.sql
+docker exec wiki-search-db psql -U postgres -d wiki -f /db/07_semantic_search.sql
 ```
 
 | Lesson | File | What it shows |
@@ -127,6 +128,7 @@ docker exec wiki-search-db psql -U postgres -d wiki -f /db/06_vector_index.sql
 | 04b | `db/04b_title_weight.sql` | Tuning how much the title counts, using body + title candidates |
 | 05 | `db/05_keyword_search.sql` | Final keyword search: drops unused indexes, creates `search_keyword()` with highlighted snippets |
 | 06 | `db/06_vector_index.sql` | HNSW vector index: exact vs approximate search, recall vs `ef_search` (needs `scripts/embed.py` first) |
+| 07 | `db/07_semantic_search.sql` | Final semantic search: creates `search_semantic()` |
 
 ## Keyword search
 
@@ -139,6 +141,16 @@ SELECT title FROM search_keyword('volcano', k => 5, title_weight => 0);   -- bod
 
 Ranking: top 100 candidates from the body BM25 index plus top 100 from the title BM25 index,
 re-ranked by `body_score + 0.5 * title_score` (lower is better). Snippets mark matched words with `[[ ]]`.
+
+## Searching from the command line
+
+After lessons 05 and 07:
+
+```bash
+python scripts/search.py "animals that make their own light"            # keyword and semantic side by side
+python scripts/search.py "Apollo 13" --mode keyword -k 5
+python scripts/search.py "jazz trumpet new orleans" --mode semantic
+```
 
 ## Status
 
