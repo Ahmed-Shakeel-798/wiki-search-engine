@@ -1,176 +1,175 @@
 # Wiki Search Engine
 
-A Wikipedia search engine built entirely within PostgreSQL, using BM25 keyword matching, vector embeddings, and reciprocal rank fusion, with results served through a FastAPI backend.
+A search engine for **241,787 Simple English Wikipedia articles**, built entirely inside **PostgreSQL**. It runs keyword search (BM25), semantic search (vector embeddings), and a hybrid of the two, behind a FastAPI backend and a small search page.
 
-## Goals
+No Elasticsearch, no separate vector database: indexes, ranking, and fusion all live in one Postgres instance.
 
-- **Keyword search** across **241,787** Wikipedia articles using BM25 ranking
-- **Semantic search** across **25,000** articles using vector embeddings
-- **Hybrid ranking** that combines keyword and semantic results with Reciprocal Rank Fusion (RRF)
-- Everything lives in **one PostgreSQL database**: no separate search engine or vector store
-- Results served through a **FastAPI** backend
+<p align="center">
+  <img src="docs/hybrid-search.png" alt="Hybrid search for 'First person to land on moon': Apollo 11 ranks first" width="620">
+</p>
+
+## Why
+
+Search usually means running two systems: a text engine like Elasticsearch for keywords, and a vector database for meaning, glued together in application code. This project tests whether **Postgres alone** can do both well, with:
+
+- **Keyword search** that ranks like a real search engine (BM25), not just "all words must match"
+- **Semantic search** that finds articles by meaning, even when they share no words with the query
+- **Hybrid search** that fuses both result lists, with a dial to lean either way
+- **Fast responses** on a laptop, using proper indexes rather than scanning every row
+
+This is the same retrieval layer that RAG (retrieval-augmented generation) systems sit on top of.
+
+## Keyword vs semantic vs hybrid
+
+Each method fails differently, which is why the hybrid exists.
+
+**Keyword search wins on exact names.** For "Apollo 13", BM25 puts the Apollo 13 article and the 1995 movie at the top, because the exact words appear in them.
+
+**Semantic search wins on meaning, but can miss the exact thing you named.** The same query in semantic mode returns articles *about* the Apollo program (the Lunar Module, Saturn V, other missions), but not Apollo 13 itself.
+
+| Keyword: "Apollo 13" | Semantic: "Apollo 13" |
+|---|---|
+| ![Keyword search for Apollo 13: Apollo 13 is the top result](docs/keyword-apollo-13.png) | ![Semantic search for Apollo 13: related Apollo articles, but not Apollo 13](docs/semantic-apollo-13.png) |
+
+**Hybrid search combines the two.** For "First person to land on moon", Apollo 11 is only keyword result #15 but semantic result #1, so the fused ranking puts it first. Neil Armstrong doesn't make the keyword list at all, but semantic search ranks him #2. Sliding the weight toward semantic moves him from #4 up to #2:
+
+| Balanced | Leaning semantic |
+|---|---|
+| ![Hybrid search, balanced weights: Neil Armstrong is fourth](docs/hybrid-search.png) | ![Hybrid search leaning semantic: Neil Armstrong moves to second](docs/hybrid-leaning-semantic.png) |
+
+Each result shows where it ranked in each list (`keyword #15`, `semantic #1`), so you can see why the hybrid ordered things the way it did.
 
 ## Architecture
 
 ```
-            ┌──────────────┐
-  query ──▶ │   FastAPI    │
-            └──────┬───────┘
-                   │
-        ┌──────────▼───────────┐
-        │      PostgreSQL      │
-        │                      │
-        │  BM25 keyword index  │──┐
-        │  Vector embeddings   │──┼──▶ Reciprocal Rank Fusion ──▶ ranked results
-        └──────────────────────┘  │
+ browser / curl
+       │  GET /search?q=...&mode=hybrid
+       ▼
+ ┌────────────────────────────┐
+ │  FastAPI (app.py)          │  embeds the query with all-MiniLM-L6-v2 (local, CPU)
+ └─────────────┬──────────────┘
+               │  one SQL function call
+               ▼
+ ┌──────────────────────────────────────────────────────────┐
+ │  PostgreSQL 17                                           │
+ │                                                          │
+ │  search_keyword()   BM25 indexes on title + body         │
+ │                     (pg_textsearch)                      │
+ │  search_semantic()  HNSW index on 384-dim embeddings     │──▶ ranked results
+ │                     (pgvector)                           │    + highlighted snippets
+ │  search_hybrid()    weighted Reciprocal Rank Fusion      │
+ │                     of the two lists above               │
+ └──────────────────────────────────────────────────────────┘
 ```
 
-## Getting started
+All ranking logic is in SQL functions, so the API stays thin. It validates the request, embeds the query when needed, calls one function, and formats the result.
 
-### 1. Start PostgreSQL
+## How ranking works
 
-Requires Docker. The database image bundles PostgreSQL 17, pg_textsearch 1.5.1 and pgvector 0.8.7.
+**Keyword (BM25):** takes the top 100 candidates from a body index and the top 100 from a title index, then re-ranks them by `body_score + 0.5 × title_score`. A matching title counts, but doesn't drown out a strong body match.
+
+**Semantic:** article title + opening text is embedded with `all-MiniLM-L6-v2` (384 dimensions) and searched by cosine distance through an HNSW index (`m = 16`, `ef_construction = 64`). The 25,000 longest articles are embedded, which keeps the embedding step to minutes on a laptop CPU.
+
+**Hybrid (Reciprocal Rank Fusion):** each article scores `kw_weight / (rrf_k + keyword_rank) + sem_weight / (rrf_k + semantic_rank)`. RRF only uses ranks, so it doesn't need BM25 scores and cosine distances on the same scale. The textbook settings (`rrf_k = 60`, 50 candidates per list) let articles that were mediocre in both lists beat a clear #1 in one list. After measuring on real queries, the defaults are `rrf_k = 10` with 20 candidates per list.
+
+## Performance
+
+Measured on a laptop, from the screenshots above:
+
+| Mode | Response time |
+|---|---|
+| Semantic | ~27 ms (including ~20 ms to embed the query) |
+| Keyword | ~145 ms |
+| Hybrid | ~210–235 ms |
+
+## Tech stack
+
+- **Database:** PostgreSQL 17, [pg_textsearch](https://github.com/timescale/pg_textsearch) (BM25), [pgvector](https://github.com/pgvector/pgvector) (HNSW)
+- **Backend:** Python, FastAPI, psycopg 3 (connection pool)
+- **Embeddings:** sentence-transformers, `all-MiniLM-L6-v2`, running locally
+- **Data:** [Simple English Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (2023-11-01 snapshot), via Hugging Face
+- **Infra:** Docker Compose
+
+## Running it locally
+
+Requires Docker and Python 3.11+.
+
+**1. Start PostgreSQL.** The image bundles PostgreSQL 17 with both extensions. The first start downloads about 4 GB.
 
 ```bash
 docker compose up -d
 ```
 
-The first start downloads a ~4 GB image and creates both extensions automatically (`db/init/01-extensions.sql`).
-
-### 2. Check the extensions loaded
-
-```bash
-docker exec -it wiki-search-db psql -U postgres -d wiki -c "SELECT extname, extversion FROM pg_extension;"
-```
-
-You should see `pg_textsearch | 1.5.1` and `vector | 0.8.7`.
-
-Connection string: `postgresql://postgres:postgres@localhost:5432/wiki`
-
-### 3. Create the schema
-
-macOS / Linux:
+**2. Create the schema.**
 
 ```bash
 docker exec -i wiki-search-db psql -U postgres -d wiki < db/schema.sql
 ```
 
-Windows PowerShell:
+On Windows PowerShell: `Get-Content db/schema.sql | docker exec -i wiki-search-db psql -U postgres -d wiki`
 
-```powershell
-Get-Content db/schema.sql | docker exec -i wiki-search-db psql -U postgres -d wiki
-```
-
-Creates the `articles` table. Safe to run more than once.
-
-### 4. Set up Python
-
-Requires Python 3.11 or newer.
-
-macOS / Linux:
+**3. Set up Python.**
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-### 5. Load the articles
-
-Downloads the Simple English Wikipedia snapshot (20231101.simple) from Hugging Face and loads it into `articles`.
+**4. Load the articles and embed the longest ones.** Both scripts are safe to stop and re-run.
 
 ```bash
-python scripts/load.py --limit 1000   # quick test
-python scripts/load.py                # all 241,787 articles
+python scripts/load.py           # all 241,787 articles (add --limit 1000 for a quick test)
+python scripts/embed.py          # 25,000 embeddings, roughly 10-20 minutes on a laptop CPU
 ```
 
-Safe to re-run: articles already in the table are skipped.
-
-### 6. Embed the longest articles
-
-Embeds title + first 1,500 characters of the 25,000 longest articles (plus "Bioluminescence" and "Volcano")
-with `all-MiniLM-L6-v2`, running locally on the CPU, and stores the vectors in `articles.embedding`.
+**5. Build the indexes and search functions.**
 
 ```bash
-python scripts/embed.py --limit 500   # quick test
-python scripts/embed.py               # all 25,000 (roughly 10-20 minutes on a laptop CPU)
-```
-
-Safe to stop and re-run: it continues where it left off.
-
-## Lessons
-
-Each lesson is a SQL file in `db/` that prints its results with timings. Run them in order:
-
-```bash
-docker exec wiki-search-db psql -U postgres -d wiki -f /db/02_baseline.sql
-docker exec wiki-search-db psql -U postgres -d wiki -f /db/03_bm25.sql
-docker exec wiki-search-db psql -U postgres -d wiki -f /db/04_search_fields.sql
-docker exec wiki-search-db psql -U postgres -d wiki -f /db/04b_title_weight.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/05_keyword_search.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/06_vector_index.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/07_semantic_search.sql
 docker exec wiki-search-db psql -U postgres -d wiki -f /db/08_hybrid_search.sql
 ```
 
-| Lesson | File | What it shows |
-|---|---|---|
-| 02 | `db/02_baseline.sql` | Built-in full-text search: no index vs GIN index, and why "all words must match" hurts |
-| 03 | `db/03_bm25.sql` | BM25 index with pg_textsearch: ranked top-k results, rare words weigh more |
-| 04 | `db/04_search_fields.sql` | Making titles count: four ways to combine title and body, compared side by side |
-| 04b | `db/04b_title_weight.sql` | Tuning how much the title counts, using body + title candidates |
-| 05 | `db/05_keyword_search.sql` | Final keyword search: drops unused indexes, creates `search_keyword()` with highlighted snippets |
-| 06 | `db/06_vector_index.sql` | HNSW vector index: exact vs approximate search, recall vs `ef_search` (needs `scripts/embed.py` first) |
-| 07 | `db/07_semantic_search.sql` | Final semantic search: creates `search_semantic()` |
-| 08 | `db/08_hybrid_search.sql` | Hybrid search: reciprocal rank fusion of keyword and semantic results, tuned on real queries |
-
-## Keyword search
-
-After lesson 05 the database has a `search_keyword()` function:
-
-```sql
-SELECT title, score, snippet FROM search_keyword('Apollo 13');           -- top 10
-SELECT title FROM search_keyword('volcano', k => 5, title_weight => 0);   -- body-only ranking
-```
-
-Ranking: top 100 candidates from the body BM25 index plus top 100 from the title BM25 index,
-re-ranked by `body_score + 0.5 * title_score` (lower is better). Snippets mark matched words with `[[ ]]`.
-
-## Searching from the command line
-
-After lessons 05, 07 and 08:
-
-```bash
-python scripts/search.py "animals that make their own light"            # hybrid (default)
-python scripts/search.py "animals that make their own light" --mode all  # keyword, semantic and hybrid
-python scripts/search.py "Apollo 13" --mode keyword -k 5
-python scripts/search.py "jazz trumpet new orleans" --mode semantic
-```
-
-## Search API
-
-After lessons 05, 07 and 08, start the API from the project root:
+**6. Start the API.**
 
 ```bash
 uvicorn app:app --reload
 ```
 
-- Search page: http://127.0.0.1:8000
-- Interactive docs: http://127.0.0.1:8000/docs
-- `GET /health`: database status and article counts
-- `GET /search?q=apollo 13&mode=hybrid&k=10`: `mode` is `hybrid` (default), `keyword` or `semantic`;
-  hybrid also takes `kw_weight` and `sem_weight` (default 1)
+Open http://127.0.0.1:8000 for the search page.
 
-Snippets come back as a list of `{"text", "match"}` parts, so a page can highlight matches without treating article text as HTML.
+## API
 
-## Status
+| Endpoint | What it does |
+|---|---|
+| `GET /search?q=apollo 13&mode=hybrid&k=10` | Search. `mode` is `hybrid` (default), `keyword` or `semantic`. Hybrid also takes `kw_weight` and `sem_weight` (0–5, default 1). |
+| `GET /health` | Database status and article counts |
+| `GET /docs` | Interactive API docs (generated by FastAPI) |
 
-🚧 Work in progress.
+Snippets come back as a list of `{"text", "match"}` parts, so a client can highlight matches without treating article text as HTML.
+
+There's also a command-line search:
+
+```bash
+python scripts/search.py "animals that make their own light" --mode all   # keyword, semantic and hybrid side by side
+```
+
+## Project structure
+
+| Path | What's in it |
+|---|---|
+| `app.py` | FastAPI app: search API, health check, serves the search page |
+| `static/index.html` | The search page |
+| `db/schema.sql` | The `articles` table |
+| `db/05`–`08_*.sql` | Indexes and the `search_keyword`, `search_semantic` and `search_hybrid` functions |
+| `db/02`–`04b_*.sql` | Earlier experiments: plain full-text search vs BM25, and ways to weight titles |
+| `scripts/load.py` | Downloads Wikipedia and loads it into Postgres |
+| `scripts/embed.py` | Generates the article embeddings |
+| `scripts/search.py` | Command-line search |
+| `notes.md` | My study notes from building this |
+
+## Credits
+
+Article text comes from [Simple English Wikipedia](https://simple.wikipedia.org), available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
