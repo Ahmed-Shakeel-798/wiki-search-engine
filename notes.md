@@ -378,3 +378,57 @@ semantic (HNSW) ─┘
 ```
 
 For example, `cross-encoder/ms-marco-MiniLM-L-6-v2` scores 30 pairs in about 100–300 ms on a CPU. A reranker only **re-orders** what it's given: it fixes **ordering**, while more coverage fixes **finding**.
+
+## FastAPI Search API (Flashcards)
+
+**Q: How is the work split between Postgres and the API?**\
+A: All the search logic lives in Postgres (`search_keyword`, `search_semantic` and `search_hybrid`). The API only does what Postgres can't: it embeds the query, validates the input, and shapes the results into JSON.
+
+**Q: What is FastAPI's `lifespan`, and what goes in it?**\
+A: Code that runs **once at startup** (before the `yield`) and once at shutdown (after it). Slow setup goes there, so requests don't pay for it:
+- **Load the model** and run one **warm-up** encode, because the first encode is slow.
+- **Open a connection pool** with `open(wait=True)`, so the server fails at startup if Postgres is down, instead of on the first search.
+
+**Q: What is a connection pool, and why use one?**\
+A: A set of database connections (here 1–4) that stay open and are lent to each request. Opening a new connection for every request is slow, and `max_size` caps how many searches hit Postgres at the same time.
+
+**Q: How does FastAPI validate input?**\
+A: Rules are declared in the function signature, such as `Query(ge=1, le=50)` or `Literal["hybrid", "keyword", "semantic"]`. FastAPI checks them **before your code runs** and returns a **422** error with a clear message if they fail.
+
+**Q: Why are snippets returned as parts instead of HTML?**\
+A: `[{"text": "Apollo", "match": true}, {"text": " Lunar Module...", "match": false}]`. The page inserts every part as **plain text** and only styles the parts where `match` is true. Article text is untrusted, so it's never treated as HTML, which prevents **XSS**.
+
+### Sync vs Async
+
+**Q: Does sync mean blocking?**\
+A: Yes. A **blocking** (sync) call stops the thread until it's done. A **non-blocking** (async) call is `await`ed, which lets the thread do other work while it waits.
+
+**Q: How does FastAPI run `def` vs `async def` endpoints?**\
+A:
+- **`async def`** runs directly on the single **event loop** thread, which switches between tasks at each `await`.
+- **`def`** is sent to a **thread pool** of about 40 workers, so a blocking call only holds up its own thread.
+
+**Q: Is the whole sync function offloaded to a thread, or each blocking call inside it?**\
+A: **The whole function.** FastAPI runs the entire endpoint, start to finish, on one worker thread, roughly `await run_in_threadpool(search, ...)`. To the event loop it is a single `await`.
+
+**Q: What happens if you put blocking code inside `async def`?**\
+A: There's no `await`, so the function never gives the thread back. It runs on the one event-loop thread, so **the whole server freezes**: every other request waits, even `/health`. `async` doesn't *make* code non-blocking; it only *allows* it.
+
+**Q: Why are this app's endpoints `def` and not `async def`?**\
+A: Both slow steps block:
+- `model.encode()` is pure CPU work, so there's nothing to `await`.
+- psycopg's `ConnectionPool` is the sync version.
+
+The rule: **if you can't `await` everything, use `def`.** Async is worth it for many slow waits, such as thousands of connections or slow external APIs.
+
+**Q: Does `await` let the code after it keep running?**\
+A: **No.** `await` pauses its function, and whatever awaited that function, until the result is ready. Code in the **same chain stays in order**. What `await` frees is the **event loop**, which runs *other, independent* tasks meanwhile, such as other users' requests.
+
+**Q: What does calling an async function without `await` do?**\
+A: Nothing runs. It only creates a **coroutine** object, and Python warns "coroutine was never awaited". This is a common bug.
+
+**Q: How do you run an async function in the background and continue straight away?**\
+A: `task = asyncio.create_task(func(a, b))` starts it running alongside your code. You `await task` later, when you need the result.
+
+**Q: Python has the GIL. Do threads still help with this workload?**\
+A: Yes. The **GIL** lets only one thread run *Python* code at a time, but PyTorch releases it during its C++ maths and psycopg releases it while waiting for Postgres. So the threads really do overlap.
