@@ -79,7 +79,29 @@ def show_hybrid(rows, timing: str):
         print(f"    {short(snippet)}")
 
 
+# Which lesson creates which SQL function, for a helpful message if one is missing.
+FUNCTION_LESSONS = {
+    "search_keyword": "db/05_keyword_search.sql",
+    "search_semantic": "db/07_semantic_search.sql",
+    "search_hybrid": "db/08_hybrid_search.sql",
+}
+
+
 def main():
+    try:
+        run()
+    except psycopg.errors.UndefinedFunction as error:
+        # The SQL function doesn't exist in this database yet: its lesson hasn't been run.
+        name = next((f for f in FUNCTION_LESSONS if f in str(error)), None)
+        if name is None:
+            raise
+        lesson = FUNCTION_LESSONS[name]
+        print(f"\nThe database has no {name}() function yet. Create it by running its lesson:")
+        print(f"  docker exec wiki-search-db psql -U postgres -d wiki -f /{lesson}")
+        raise SystemExit(1)
+
+
+def run():
     parser = argparse.ArgumentParser(description="Search the Wikipedia articles.")
     parser.add_argument("query")
     parser.add_argument("--mode", choices=["hybrid", "keyword", "semantic", "all"], default="hybrid")
