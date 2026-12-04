@@ -1,7 +1,9 @@
-psycopg[binary]>=3.2,<4
+psycopg[binary,pool]>=3.2,<4
 pyarrow>=18
 huggingface_hub>=0.28
 python-dotenv>=1.0,<2
 sentence-transformers>=3.4
 numpy>=1.26
 pgvector>=0.3
+fastapi>=0.115
+uvicorn[standard]>=0.30

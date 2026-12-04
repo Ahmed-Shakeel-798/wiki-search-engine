@@ -155,6 +155,21 @@ python scripts/search.py "Apollo 13" --mode keyword -k 5
 python scripts/search.py "jazz trumpet new orleans" --mode semantic
 ```
 
+## Search API
+
+After lessons 05, 07 and 08, start the API from the project root:
+
+```bash
+uvicorn app:app --reload
+```
+
+- Interactive docs: http://127.0.0.1:8000/docs
+- `GET /health`: database status and article counts
+- `GET /search?q=apollo 13&mode=hybrid&k=10`: `mode` is `hybrid` (default), `keyword` or `semantic`;
+  hybrid also takes `kw_weight` and `sem_weight` (default 1)
+
+Snippets come back as a list of `{"text", "match"}` parts, so a page can highlight matches without treating article text as HTML.
+
 ## Status
 
 🚧 Work in progress.
