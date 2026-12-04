@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiki Search</title>
+<style>
+  /* ---- Colours as variables, so dark mode only has to swap them ---- */
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70;
+    --line: #e3e3e0; --accent: #2557d6; --mark: #ffe58a; --kw: #2557d6; --sem: #a3369a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --card: #1d1d21; --text: #ececf0; --muted: #9a9aa3;
+      --line: #2e2e34; --accent: #7aa2ff; --mark: #6b5a12; --kw: #7aa2ff; --sem: #e08ad6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .tagline { color: var(--muted); margin: 0 0 24px; font-size: .95rem; }
+
+  /* ---- Search form ---- */
+  form { display: flex; gap: 8px; }
+  input[type=search] {
+    flex: 1; min-width: 0; padding: 12px 14px; font-size: 1rem;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text);
+  }
+  input[type=search]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.go {
+    padding: 0 18px; border: 0; border-radius: 10px; background: var(--accent); color: #fff;
+    font-size: 1rem; cursor: pointer;
+  }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 14px 0 6px; }
+  .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .modes label { position: relative; }
+  .modes input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+  .modes span { display: block; padding: 6px 14px; font-size: .9rem; color: var(--muted); }
+  .modes input:checked + span { background: var(--accent); color: #fff; }
+  .modes input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .lean { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
+  .lean[hidden] { display: none; }
+  .lean input { width: 140px; }
+
+  /* ---- Results ---- */
+  .status { color: var(--muted); font-size: .85rem; min-height: 1.5em; margin: 10px 0; }
+  .status.error { color: #c62828; }
+  ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+  li {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  }
+  li a { color: var(--accent); font-weight: 600; font-size: 1.05rem; text-decoration: none; }
+  li a:hover { text-decoration: underline; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; font-size: .78rem; }
+  .badge { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+  .badge.kw { border-color: var(--kw); color: var(--kw); }
+  .badge.sem { border-color: var(--sem); color: var(--sem); }
+  .snippet { margin: 0; color: var(--text); font-size: .93rem; overflow-wrap: anywhere; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+  footer { margin-top: 32px; color: var(--muted); font-size: .8rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wiki Search</h1>
+  <p class="tagline">Keyword (BM25), semantic (vectors) and hybrid search over Simple English Wikipedia, all inside PostgreSQL.</p>
+
+  <form id="form" role="search">
+    <input id="q" type="search" name="q" placeholder="Try: animals that produce light" aria-label="Search" autocomplete="off" maxlength="300" required>
+    <button class="go" type="submit">Search</button>
+  </form>
+
+  <div class="controls">
+    <div class="modes" role="radiogroup" aria-label="Search mode">
+      <label><input type="radio" name="mode" value="hybrid" checked><span>Hybrid</span></label>
+      <label><input type="radio" name="mode" value="keyword"><span>Keyword</span></label>
+      <label><input type="radio" name="mode" value="semantic"><span>Semantic</span></label>
+    </div>
+    <!-- Only shown in hybrid mode: leans the fusion toward one method (kw_weight / sem_weight). -->
+    <label class="lean" id="lean">
+      Keyword
+      <input id="leanRange" type="range" min="0" max="1" step="0.1" value="0.5" aria-label="Lean toward keyword or semantic">
+      Semantic
+    </label>
+  </div>
+
+  <div id="status" class="status" aria-live="polite"></div>
+  <ol id="results"></ol>
+
+  <footer id="footer"></footer>
+</main>
+
+<script>
+// Short names for the elements we use.
+const form = document.getElementById("form");
+const qInput = document.getElementById("q");
+const leanBox = document.getElementById("lean");
+const leanRange = document.getElementById("leanRange");
+const statusEl = document.getElementById("status");
+const resultsEl = document.getElementById("results");
+
+const selectedMode = () => document.querySelector("input[name=mode]:checked").value;
+
+// ---------------------------------------------------------------------------------
+// Safety rule for this whole page: article text is untrusted, so it is ONLY ever
+// inserted with textContent (shown as plain text), never with innerHTML (parsed as HTML).
+// The `el` helper below makes that the easy path.
+// ---------------------------------------------------------------------------------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// The API sends snippets as parts: [{text, match}, ...]. Matched parts become <mark>.
+function renderSnippet(parts) {
+  const p = el("p", "snippet");
+  for (const part of parts) {
+    p.append(part.match ? el("mark", "", part.text) : document.createTextNode(part.text));
+  }
+  return p;
+}
+
+// Only allow normal web links, so a stored "javascript:..." URL could never run.
+function safeUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch { return null; }
+}
+
+function renderResult(r, mode) {
+  const li = el("li");
+
+  const href = safeUrl(r.url);
+  const title = el(href ? "a" : "span", "", r.title);
+  if (href) { title.href = href; title.target = "_blank"; title.rel = "noopener"; }
+  li.append(title);
+
+  // Score and ranks: shows WHY a result is where it is.
+  const meta = el("div", "meta");
+  const scoreLabel = { hybrid: "rrf", keyword: "bm25", semantic: "similarity" }[mode];
+  meta.append(el("span", "badge", `${scoreLabel} ${r.score.toFixed(mode === "hybrid" ? 4 : 3)}`));
+  if (mode === "hybrid") {
+    meta.append(el("span", "badge kw", r.keyword_rank ? `keyword #${r.keyword_rank}` : "keyword –"));
+    meta.append(el("span", "badge sem", r.semantic_rank ? `semantic #${r.semantic_rank}` : "semantic –"));
+  }
+  li.append(meta, renderSnippet(r.snippet));
+  return li;
+}
+
+// The slider (0 = all keyword, 1 = all semantic) becomes the two weights.
+// 0.5 -> 1 and 1: plain RRF, the API's default.
+function weights() {
+  const lean = Number(leanRange.value);
+  return { kw_weight: (2 * (1 - lean)).toFixed(2), sem_weight: (2 * lean).toFixed(2) };
+}
+
+// ---------------------------------------------------------------------------------
+// Searching
+// ---------------------------------------------------------------------------------
+let latestRequest = 0;  // so a slow old response can't overwrite a newer one
+
+async function search() {
+  const q = qInput.value.trim();
+  if (!q) return;
+  const mode = selectedMode();
+
+  const params = new URLSearchParams({ q, mode, k: 10 });
+  if (mode === "hybrid") {
+    const w = weights();
+    params.set("kw_weight", w.kw_weight);
+    params.set("sem_weight", w.sem_weight);
+  }
+
+  // Put the search in the address bar (without reloading), so Back and shared links work.
+  history.replaceState(null, "", "?" + params.toString());
+
+  const requestId = ++latestRequest;
+  statusEl.className = "status";
+  statusEl.textContent = "Searching…";
+
+  try {
+    const response = await fetch("/search?" + params.toString());
+    const data = await response.json();
+    if (requestId !== latestRequest) return;  // a newer search has started; drop this one
+
+    if (!response.ok) {
+      // FastAPI errors look like {"detail": "..."} or {"detail": [{msg: ...}]}.
+      const detail = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join("; ") : data.detail;
+      throw new Error(detail || `HTTP ${response.status}`);
+    }
+
+    resultsEl.replaceChildren(...data.results.map(r => renderResult(r, data.mode)));
+    statusEl.textContent = data.results.length
+      ? `${data.results.length} results in ${Math.round(data.timing_ms.total)} ms`
+        + (data.timing_ms.embed ? ` (embedding the query: ${Math.round(data.timing_ms.embed)} ms)` : "")
+      : "No results.";
+  } catch (err) {
+    if (requestId !== latestRequest) return;
+    resultsEl.replaceChildren();
+    statusEl.className = "status error";
+    statusEl.textContent = "Search failed: " + err.message;
+  }
+}
+
+form.addEventListener("submit", event => { event.preventDefault(); search(); });
+
+// Changing mode or the slider re-runs the current search, so you can compare instantly.
+for (const radio of document.querySelectorAll("input[name=mode]")) {
+  radio.addEventListener("change", () => {
+    leanBox.hidden = selectedMode() !== "hybrid";
+    search();
+  });
+}
+leanRange.addEventListener("change", search);
+
+// ---------------------------------------------------------------------------------
+// On page load: restore a search from the URL (e.g. a shared link), and show DB stats.
+// ---------------------------------------------------------------------------------
+(function restoreFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const mode = params.get("mode");
+  const radio = document.querySelector(`input[name=mode][value="${CSS.escape(mode || "hybrid")}"]`);
+  if (radio) radio.checked = true;
+  leanBox.hidden = selectedMode() !== "hybrid";
+  const sem = Number(params.get("sem_weight"));
+  if (params.has("sem_weight") && sem >= 0 && sem <= 2) leanRange.value = String(sem / 2);
+  if (params.get("q")) { qInput.value = params.get("q"); search(); }
+  else qInput.focus();
+})();
+
+fetch("/health").then(r => r.json()).then(h => {
+  document.getElementById("footer").textContent =
+    `${h.articles.toLocaleString()} articles · ${h.embedded_articles.toLocaleString()} with vectors · `
+    + `pg_textsearch ${h.pg_textsearch} · pgvector ${h.pgvector} · ${h.model}`;
+}).catch(() => {});
+</script>
+</body>
+</html>

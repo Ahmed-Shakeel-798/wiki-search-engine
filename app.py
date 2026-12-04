@@ -3,7 +3,8 @@
 Run (from the project root, with the venv active):
     uvicorn app:app --reload
 
-Then open http://127.0.0.1:8000/docs for interactive API docs.
+Then open http://127.0.0.1:8000 for the search page,
+or http://127.0.0.1:8000/docs for interactive API docs.
 
 All the search logic lives in Postgres (search_keyword / search_semantic / search_hybrid,
 lessons 05, 07, 08). This file only does what Postgres can't:
@@ -13,10 +14,12 @@ lessons 05, 07, 08). This file only does what Postgres can't:
 import re
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -117,6 +120,15 @@ SQL = {
 # FastAPI runs plain `def` endpoints in a thread pool, so one slow search doesn't freeze
 # the whole server while it waits.
 # --------------------------------------------------------------------------------------
+INDEX_HTML = Path(__file__).resolve().parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    """The web page: a single HTML file that calls /search from the browser."""
+    return FileResponse(INDEX_HTML)
+
+
 @app.get("/health")
 def health():
     """Is the database reachable, and how much data is loaded?"""
