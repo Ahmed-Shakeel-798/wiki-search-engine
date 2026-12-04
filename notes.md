@@ -320,3 +320,61 @@ Merging both result lists, for example with **reciprocal rank fusion**, covers e
 
 **Q: Where does the query time go?**\
 A: Loading the model takes a few seconds, once. After that, embedding a query takes about 10–200 ms and the database part under 10 ms. The FastAPI app loads the model **once at startup**, so each search pays only the embedding time.
+
+## Lesson 08: Hybrid Search with RRF (Flashcards)
+
+**Q: What is hybrid search?**\
+A: It runs keyword (BM25) and semantic search on the same query, then merges the two ranked lists into one, so each method covers the other's blind spots.
+
+**Q: What is Reciprocal Rank Fusion (RRF)?**\
+A: Each article gets points from every list it appears in: `points = 1 / (rrf_k + rank)`. A list it's missing from adds 0. The article's total decides its final position.
+- Example with `rrf_k = 10`: keyword #14 + semantic #3 = 1/24 + 1/13 = 0.042 + 0.077 = **0.119**.
+
+**Q: Why does RRF use ranks and not scores?**\
+A: BM25 scores (e.g. −17.6) and cosine similarities (e.g. 0.515) are on unrelated scales, and the scales change from query to query, so adding them is meaningless. Ranks are always comparable.
+
+**Q: What does RRF reward?**\
+A: **Agreement.** An article found by both methods usually beats one that is #1 in only one list. That's normally a good signal, but deep, weak agreements (keyword #45 + semantic #25) can beat a confident #1 that the other method couldn't see.
+
+**Q: What does `rrf_k` control?**\
+A: How quickly points shrink with rank.
+- **60 (the textbook default):** #1 = 1/61 and #20 = 1/80, almost the same, so agreement dominates.
+- **10 (ours):** #1 = 1/11 and #20 = 1/30, so a strong top rank counts clearly more.
+
+**Q: What is the pool?**\
+A: How many candidates *each* method hands to the fusion step (here, 20). An article outside a method's top 20 counts as **not found** by it. It's a trade-off:
+- **Too small:** misses mid-ranked agreements. Bioluminescence at keyword #14 only got keyword credit because the pool was 20.
+- **Too large:** lets in deep, weak "agreements", which is how Louis Armstrong got buried at pool 50.
+
+**Q: Why were pool = 20 and `rrf_k` = 10 chosen instead of the textbook 50 and 60?**\
+A: They were **measured** on test queries with known answers. Here, the textbook settings let weak agreements win, which hit especially hard because 216k articles have no vector: "semantic didn't find it" often just means "semantic couldn't see it". Tune with your data, not the book.
+
+**Q: What are `kw_weight` and `sem_weight`?**\
+A: Multipliers on each list's points: `total = kw_weight/(rrf_k + kw_rank) + sem_weight/(rrf_k + sem_rank)`. Both default to 1, which is plain RRF. Raise one to trust that method more. Leaning on semantic helps descriptive queries but hurts name searches like "Apollo 13". A UI slider, or automatic weights based on the query type, can handle this.
+
+**Q: How did Bioluminescence show up for "animals that produce light", when it didn't for "animals that make their own light"?**\
+A: The article says "living things **produce light**". With "produce", keyword search also found it (#14, inside the pool). Both methods agreed (keyword #14 + semantic #3), so RRF lifted it to #3. With "make their own", only semantic found it, and one mid-list rank wasn't enough.
+
+**Q: What can't RRF fix?**\
+A: An article ranked mid-list by only **one** method loses to articles that both methods half-like. A good short article with no vector (e.g. *Phengodidae*, glowing beetles) can't get semantic credit at all. Those are **coverage** and **ordering** problems, which need other fixes.
+
+**Q: Would a better embedding model improve semantic search?**\
+A: Yes, but quality comes from **how the model was trained**, not from the number of dimensions. Stronger models (`bge-base`, `e5-base`, OpenAI `text-embedding-3-small`) give finer meaning, accept longer inputs, and are often trained on query–document pairs, sometimes with `"query:"` / `"passage:"` prefixes.
+- **Costs:** slower embedding, about 2× the storage at 768 dimensions, and slower query embedding.
+- **Here,** the cheaper first fix is **more coverage**, embedding all 241k articles. The misses came from missing vectors, not a weak model.
+
+**Q: What is a bi-encoder vs a cross-encoder?**\
+A:
+- **Bi-encoder** (our semantic search): embeds the query and each article **separately**, then compares the vectors. It's fast because article vectors are precomputed, but the model never sees the two together.
+- **Cross-encoder** (a reranker): reads the query and one article **together** and outputs a relevance score. It's much more accurate, but nothing can be precomputed, so it's too slow for 241k articles.
+
+**Q: How does reranking fit into the pipeline?**\
+A: Fast retrieval first, then slow, accurate scoring of only the top results:
+
+```
+keyword (BM25) ──┐
+                 ├→ RRF → top 30 → cross-encoder scores each pair → re-sort → top 10
+semantic (HNSW) ─┘
+```
+
+For example, `cross-encoder/ms-marco-MiniLM-L-6-v2` scores 30 pairs in about 100–300 ms on a CPU. A reranker only **re-orders** what it's given: it fixes **ordering**, while more coverage fixes **finding**.
