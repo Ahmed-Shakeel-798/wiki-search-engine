@@ -38,6 +38,8 @@
     padding: 0 18px; border: 0; border-radius: 10px; background: var(--accent); color: #fff;
     font-size: 1rem; cursor: pointer;
   }
+  button.go:disabled { opacity: .6; cursor: progress; }
+  .controls[aria-busy=true] { opacity: .6; cursor: progress; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 14px 0 6px; }
   .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   .modes label { position: relative; }
@@ -77,10 +79,10 @@
 
   <form id="form" role="search">
     <input id="q" type="search" name="q" placeholder="Try: animals that produce light" aria-label="Search" autocomplete="off" maxlength="300" required>
-    <button class="go" type="submit">Search</button>
+    <button class="go" id="go" type="submit">Search</button>
   </form>
 
-  <div class="controls">
+  <div class="controls" id="controls">
     <div class="modes" role="radiogroup" aria-label="Search mode">
       <label><input type="radio" name="mode" value="hybrid" checked><span>Hybrid</span></label>
       <label><input type="radio" name="mode" value="keyword"><span>Keyword</span></label>
@@ -111,6 +113,8 @@ const qInput = document.getElementById("q");
 const leanBox = document.getElementById("lean");
 const leanRange = document.getElementById("leanRange");
 const rerankBox = document.getElementById("rerank");
+const goButton = document.getElementById("go");
+const controls = document.getElementById("controls");
 const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
 
@@ -192,10 +196,23 @@ function timingDetails(t) {
 // Searching
 // ---------------------------------------------------------------------------------
 let latestRequest = 0;  // so a slow old response can't overwrite a newer one
+let busy = false;       // true while a search is running
+
+// While a search runs, lock everything that would start another one (the button, the mode
+// buttons, the slider, the Rerank switch). Reranking takes ~1 s on a CPU; without this,
+// impatient clicks pile up requests that the server works through one after another.
+// The text box stays editable, so you can type the next query while you wait.
+function setBusy(value) {
+  busy = value;
+  goButton.disabled = value;
+  goButton.textContent = value ? "Searching…" : "Search";
+  controls.setAttribute("aria-busy", String(value));
+  for (const input of controls.querySelectorAll("input")) input.disabled = value;
+}
 
 async function search() {
   const q = qInput.value.trim();
-  if (!q) return;
+  if (!q || busy) return;  // busy: pressing Enter mid-search is ignored too
   const mode = selectedMode();
 
   const params = new URLSearchParams({ q, mode, k: 10 });
@@ -210,6 +227,7 @@ async function search() {
   history.replaceState(null, "", "?" + params.toString());
 
   const requestId = ++latestRequest;
+  setBusy(true);
   statusEl.className = "status";
   statusEl.textContent = rerankBox.checked ? "Searching and reranking…" : "Searching…";
 
@@ -234,6 +252,9 @@ async function search() {
     resultsEl.replaceChildren();
     statusEl.className = "status error";
     statusEl.textContent = "Search failed: " + err.message;
+  } finally {
+    // finally runs whether the search worked or failed, so the page can never stay locked.
+    setBusy(false);
   }
 }
 
