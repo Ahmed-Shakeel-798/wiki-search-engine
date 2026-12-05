@@ -9,11 +9,13 @@
   :root {
     --bg: #f7f7f5; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70;
     --line: #e3e3e0; --accent: #2557d6; --mark: #ffe58a; --kw: #2557d6; --sem: #a3369a;
+    --up: #1b7f3b; --down: #b3261e;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #141416; --card: #1d1d21; --text: #ececf0; --muted: #9a9aa3;
       --line: #2e2e34; --accent: #7aa2ff; --mark: #6b5a12; --kw: #7aa2ff; --sem: #e08ad6;
+      --up: #5fd08a; --down: #ff8a80;
     }
   }
   * { box-sizing: border-box; }
@@ -46,6 +48,7 @@
   .lean { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
   .lean[hidden] { display: none; }
   .lean input { width: 140px; }
+  .toggle { display: flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); cursor: pointer; }
 
   /* ---- Results ---- */
   .status { color: var(--muted); font-size: .85rem; min-height: 1.5em; margin: 10px 0; }
@@ -60,6 +63,8 @@
   .badge { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
   .badge.kw { border-color: var(--kw); color: var(--kw); }
   .badge.sem { border-color: var(--sem); color: var(--sem); }
+  .badge.up { border-color: var(--up); color: var(--up); }
+  .badge.down { border-color: var(--down); color: var(--down); }
   .snippet { margin: 0; color: var(--text); font-size: .93rem; overflow-wrap: anywhere; }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
   footer { margin-top: 32px; color: var(--muted); font-size: .8rem; }
@@ -87,6 +92,10 @@
       <input id="leanRange" type="range" min="0" max="1" step="0.1" value="0.5" aria-label="Lean toward keyword or semantic">
       Semantic
     </label>
+    <!-- Rerank: the API fetches the top 30, a cross-encoder re-scores them, the best 10 come back. -->
+    <label class="toggle" title="Re-score the top 30 results with a cross-encoder: more precise, about 1 second slower">
+      <input id="rerank" type="checkbox"> Rerank
+    </label>
   </div>
 
   <div id="status" class="status" aria-live="polite"></div>
@@ -101,6 +110,7 @@ const form = document.getElementById("form");
 const qInput = document.getElementById("q");
 const leanBox = document.getElementById("lean");
 const leanRange = document.getElementById("leanRange");
+const rerankBox = document.getElementById("rerank");
 const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
 
@@ -135,7 +145,7 @@ function safeUrl(url) {
   } catch { return null; }
 }
 
-function renderResult(r, mode) {
+function renderResult(r, mode, position) {
   const li = el("li");
 
   const href = safeUrl(r.url);
@@ -147,6 +157,14 @@ function renderResult(r, mode) {
   const meta = el("div", "meta");
   const scoreLabel = { hybrid: "rrf", keyword: "bm25", semantic: "similarity" }[mode];
   meta.append(el("span", "badge", `${scoreLabel} ${r.score.toFixed(mode === "hybrid" ? 4 : 3)}`));
+  // Reranked: show where the search had it, and how far the reranker moved it.
+  // original_rank only exists in reranked responses.
+  if (r.original_rank !== undefined) {
+    const move = r.original_rank - position;  // positive = the reranker moved it UP
+    const arrow = move > 0 ? ` ↑${move}` : move < 0 ? ` ↓${-move}` : "";
+    meta.append(el("span", "badge" + (move > 0 ? " up" : move < 0 ? " down" : ""), `was #${r.original_rank}${arrow}`));
+    meta.append(el("span", "badge", `rerank ${r.rerank_score.toFixed(2)}`));
+  }
   if (mode === "hybrid") {
     meta.append(el("span", "badge kw", r.keyword_rank ? `keyword #${r.keyword_rank}` : "keyword –"));
     meta.append(el("span", "badge sem", r.semantic_rank ? `semantic #${r.semantic_rank}` : "semantic –"));
@@ -160,6 +178,14 @@ function renderResult(r, mode) {
 function weights() {
   const lean = Number(leanRange.value);
   return { kw_weight: (2 * (1 - lean)).toFixed(2), sem_weight: (2 * lean).toFixed(2) };
+}
+
+// "(embedding the query: 15 ms, reranking: 790 ms)": only the steps that actually ran.
+function timingDetails(t) {
+  const steps = [];
+  if (t.embed) steps.push(`embedding the query: ${Math.round(t.embed)} ms`);
+  if (t.rerank) steps.push(`reranking: ${Math.round(t.rerank)} ms`);
+  return steps.length ? ` (${steps.join(", ")})` : "";
 }
 
 // ---------------------------------------------------------------------------------
@@ -178,13 +204,14 @@ async function search() {
     params.set("kw_weight", w.kw_weight);
     params.set("sem_weight", w.sem_weight);
   }
+  if (rerankBox.checked) params.set("rerank", "true");
 
   // Put the search in the address bar (without reloading), so Back and shared links work.
   history.replaceState(null, "", "?" + params.toString());
 
   const requestId = ++latestRequest;
   statusEl.className = "status";
-  statusEl.textContent = "Searching…";
+  statusEl.textContent = rerankBox.checked ? "Searching and reranking…" : "Searching…";
 
   try {
     const response = await fetch("/search?" + params.toString());
@@ -197,10 +224,10 @@ async function search() {
       throw new Error(detail || `HTTP ${response.status}`);
     }
 
-    resultsEl.replaceChildren(...data.results.map(r => renderResult(r, data.mode)));
+    resultsEl.replaceChildren(...data.results.map((r, i) => renderResult(r, data.mode, i + 1)));
     statusEl.textContent = data.results.length
       ? `${data.results.length} results in ${Math.round(data.timing_ms.total)} ms`
-        + (data.timing_ms.embed ? ` (embedding the query: ${Math.round(data.timing_ms.embed)} ms)` : "")
+        + timingDetails(data.timing_ms)
       : "No results.";
   } catch (err) {
     if (requestId !== latestRequest) return;
@@ -220,6 +247,7 @@ for (const radio of document.querySelectorAll("input[name=mode]")) {
   });
 }
 leanRange.addEventListener("change", search);
+rerankBox.addEventListener("change", search);
 
 // ---------------------------------------------------------------------------------
 // On page load: restore a search from the URL (e.g. a shared link), and show DB stats.
@@ -232,6 +260,7 @@ leanRange.addEventListener("change", search);
   leanBox.hidden = selectedMode() !== "hybrid";
   const sem = Number(params.get("sem_weight"));
   if (params.has("sem_weight") && sem >= 0 && sem <= 2) leanRange.value = String(sem / 2);
+  rerankBox.checked = params.get("rerank") === "true";
   if (params.get("q")) { qInput.value = params.get("q"); search(); }
   else qInput.focus();
 })();
@@ -239,7 +268,8 @@ leanRange.addEventListener("change", search);
 fetch("/health").then(r => r.json()).then(h => {
   document.getElementById("footer").textContent =
     `${h.articles.toLocaleString()} articles · ${h.embedded_articles.toLocaleString()} with vectors · `
-    + `pg_textsearch ${h.pg_textsearch} · pgvector ${h.pgvector} · ${h.model}`;
+    + `pg_textsearch ${h.pg_textsearch} · pgvector ${h.pgvector} · ${h.model}`
+    + (h.reranker ? ` · reranker ${h.reranker}` : "");
 }).catch(() => {});
 </script>
 </body>
