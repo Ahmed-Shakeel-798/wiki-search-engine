@@ -70,7 +70,27 @@
   }
   .lean input[type=range]::-moz-range-track { background: transparent; }
   .lean input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-  .toggle { display: flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); cursor: pointer; }
+  /* Rerank: a pill shaped like the mode buttons, with a small on/off switch inside.
+     The real checkbox is still there (invisible, covering the pill), so clicking, the
+     keyboard (Tab + Space) and screen readers all work as for a normal checkbox. */
+  .toggle {
+    position: relative; display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 14px 6px 10px; border: 1px solid var(--line); border-radius: 10px;
+    font-size: .9rem; color: var(--muted); cursor: pointer; user-select: none;
+  }
+  .toggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: inherit; }
+  .switch {
+    position: relative; width: 28px; height: 16px; border-radius: 999px;
+    background: var(--line); transition: background .15s;
+  }
+  .switch::after {  /* the knob */
+    content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s;
+  }
+  .toggle:has(input:checked) { border-color: var(--accent); color: var(--text); }
+  .toggle input:checked + .switch { background: var(--accent); }
+  .toggle input:checked + .switch::after { transform: translateX(12px); }
+  .toggle:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   /* ---- Results ---- */
   .status { color: var(--muted); font-size: .85rem; min-height: 1.5em; margin: 10px 0; }
@@ -117,7 +137,7 @@
     </label>
     <!-- Rerank: the API fetches the top 30, a cross-encoder re-scores them, the best 10 come back. -->
     <label class="toggle" title="Re-score the top 30 results with a cross-encoder: more precise, about 1 second slower">
-      <input id="rerank" type="checkbox"> Rerank
+      <input id="rerank" type="checkbox"><span class="switch" aria-hidden="true"></span>Rerank
     </label>
   </div>
 
