@@ -432,3 +432,54 @@ A: `task = asyncio.create_task(func(a, b))` starts it running alongside your cod
 
 **Q: Python has the GIL. Do threads still help with this workload?**\
 A: Yes. The **GIL** lets only one thread run *Python* code at a time, but PyTorch releases it during its C++ maths and psycopg releases it while waiting for Postgres. So the threads really do overlap.
+
+## Reranking & the Full Retrieval Pipeline (Flashcards)
+
+**Q: What does the full search pipeline look like now?**\
+A:
+```
+Python    embed the query (bi-encoder)                          ~15 ms
+Postgres  search_hybrid: keyword + semantic + RRF → top 30      ~80 ms
+Python    cross-encoder scores 30 (query, passage) pairs         ~800 ms
+Python    sort by the reranker's score → top 10
+```
+Python handles the neural networks (embedder, reranker). Postgres handles retrieval and fusion.
+
+**Q: How does this relate to RAG?**\
+A: It is the **"R" (retrieval)** half of RAG. In a RAG system, the reranked top results become the **context** passed to an LLM to generate an answer. Better retrieval and ordering means the LLM sees more relevant passages and hallucinates less.
+
+**Q: Why does hybrid search (including RRF) run inside Postgres and not in Python?**\
+A: It needs **one round trip** instead of two, no unneeded rows are shipped to Python, every client (psql, API, scripts) gets the **same ranking**, and it can be tuned in SQL. Only the parts that need a neural network (embedding and reranking) run in Python.
+
+**Q: What does a cross-encoder reranker do?**\
+A: It reads the query and a passage **as one input** (`[CLS] query [SEP] passage [SEP]`), so every query word attends to every passage word, and it outputs a single relevance score. A bi-encoder never sees the two together, so it can't tell "an article *about* light" from "an article about *animals that make* light".
+
+**Q: Which reranker was used, and what was it trained on?**\
+A: `cross-encoder/ms-marco-MiniLM-L6-v2` (pinned to a revision). It was trained on **MS MARCO**: real Bing searches where people marked which passages answered the query. That makes it good at "does this passage *answer* the question?"
+
+**Q: Why is reranking applied only to the top results?**\
+A: A cross-encoder can't be precomputed or indexed; it runs the whole network **once per (query, passage) pair**. That's about 25 ms per pair on a CPU, so 30 pairs take about 800 ms, compared with about 100 ms for the whole hybrid search. **Retrieve cheaply, then rerank a few.**
+
+**Q: Why retrieve 30 candidates when only 10 are returned?**\
+A: The reranker can only promote what it reads. "Neil Armstrong" was hybrid #7 and became #1. The **rerank depth** (here 30, max 50) trades quality against latency.
+
+**Q: What does the reranker read?**\
+A: Title + the first 1,500 characters, the same text that was embedded. Display snippets are too short to judge relevance from.
+
+**Q: What did reranking fix?**\
+A: For "first person to land on the moon", hybrid ranked *Moon landing conspiracy theories* #1, because both lists liked it. The reranker read it, saw it doesn't answer the question, and moved *Neil Armstrong* from #7 to #1. It doesn't fix everything: "Utah Jazz" still sits at #6 for a jazz query.
+
+**Q: With reranking on, what do RRF and the weights still do?**\
+A: **RRF only decides who gets in**: which 30 candidates the reranker reads. The reranker then sorts them by its own score and ignores RRF completely. The weights still matter, because they shape that candidate list.
+
+**Q: Do the keyword/semantic weights change which articles are candidates?**\
+A: No. Each method still returns its top `pool` (20). The weights only change how those ≤40 articles are **ordered** by RRF.
+
+**Q: Why release the database connection before reranking?**\
+A: Reranking is about 800 ms of pure CPU work that doesn't need the database. Returning the connection to the pool first (with only 4 connections) lets other searches use it meanwhile. In general: hold shared resources only while you need them.
+
+**Q: Why warm up the reranker with a realistic batch at startup?**\
+A: A tiny warm-up input doesn't trigger all the one-off setup work, so the first real search still took 3.7 s. A realistic batch brought it down to 0.9 s.
+
+**Q: What fixes "finding" vs "ordering"?**\
+A: A reranker only **re-orders** what retrieval gives it. Articles with no vector (e.g. Louis Armstrong, Phengodidae) can still only be found by keyword search. **More coverage** (embedding all articles) fixes finding; **reranking** fixes ordering.
