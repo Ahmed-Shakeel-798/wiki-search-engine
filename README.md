@@ -253,8 +253,8 @@ Responses include per-stage timings (`embed`, `rerank`, `total`). Snippets are r
 I built this project while learning from:
 
 - [LLM Engineering: Master AI and Large Language Models](https://www.udemy.com/course/llm-engineering-master-ai-and-large-language-models/) (Udemy course)
-- [YouTube video](https://youtu.be/kT7nXO32L-Q)
-- [YouTube video](https://youtu.be/lR931Iz8Z6U)
+- [PostgreSQL Hybrid Search Course – Keyword (BM25) + Vector Retrieval](https://youtu.be/kT7nXO32L-Q) (YouTube)
+- [Vector Databases Full Course for Beginners – Embeddings, Similarity Search & ChromaDB](https://youtu.be/lR931Iz8Z6U) (YouTube)
 - [beaucarnes/wikisearch](https://github.com/beaucarnes/wikisearch), the reference implementation I followed and then extended
 
 ## License and data
