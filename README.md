@@ -105,7 +105,7 @@ Recall is measured against the exact scan on 10 probe articles ([`db/06_vector_i
 
 ### 3. Fusion: weighted Reciprocal Rank Fusion
 
-BM25 scores and cosine distances are on different scales, so the fusion uses ranks instead ([Cormack et al., 2009](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf)):
+BM25 scores and cosine distances are on different scales, so the fusion uses ranks instead:
 
 $$\text{RRF}(d) = \frac{w_\text{kw}}{k + r_\text{kw}(d)} + \frac{w_\text{sem}}{k + r_\text{sem}(d)}$$
 
@@ -248,14 +248,14 @@ Responses include per-stage timings (`embed`, `rerank`, `total`). Snippets are r
 | `scripts/search.py`, `scripts/rerank_demo.py` | Command-line search and a reranking walkthrough |
 | `notes.md` | Development notes |
 
-## References
+## Learning resources
 
-- S. Robertson and H. Zaragoza. *The Probabilistic Relevance Framework: BM25 and Beyond.* Foundations and Trends in IR, 2009.
-- G. Cormack, C. Clarke and S. Büttcher. *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods.* SIGIR 2009.
-- Y. Malkov and D. Yashunin. *Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs.* IEEE TPAMI, 2018.
-- N. Reimers and I. Gurevych. *Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks.* EMNLP 2019.
-- R. Nogueira and K. Cho. *Passage Re-ranking with BERT.* arXiv:1901.04085, 2019.
-- P. Bajaj et al. *MS MARCO: A Human Generated MAchine Reading COmprehension Dataset.* arXiv:1611.09268, 2016.
+I built this project while learning from:
+
+- [LLM Engineering: Master AI and Large Language Models](https://www.udemy.com/course/llm-engineering-master-ai-and-large-language-models/) (Udemy course)
+- [YouTube video](https://youtu.be/kT7nXO32L-Q)
+- [YouTube video](https://youtu.be/lR931Iz8Z6U)
+- [beaucarnes/wikisearch](https://github.com/beaucarnes/wikisearch), the reference implementation I followed and then extended
 
 ## License and data
 
