@@ -472,6 +472,17 @@ A: For "first person to land on the moon", hybrid ranked *Moon landing conspirac
 **Q: With reranking on, what do RRF and the weights still do?**\
 A: **RRF only decides who gets in**: which 30 candidates the reranker reads. The reranker then sorts them by its own score and ignores RRF completely. The weights still matter, because they shape that candidate list.
 
+**Q: Where do the reranker's 30 candidates come from? Only HNSW?**\
+A: No, from **both** indexes:
+- **20 from keyword search:** `search_keyword(q, 20)`, built from the body and title BM25 indexes.
+- **20 from semantic search:** `search_semantic(qv, 20)`, the 20 nearest vectors from the HNSW index.
+
+They're merged with a `FULL JOIN` into up to 40 unique articles; overlaps count once, so it's often about 35. RRF scores them all.
+- **Without reranking:** RRF keeps the top 10, and those are the results.
+- **With reranking:** RRF keeps the top 30 (`rerank_depth`), and the reranker re-sorts them into the final 10.
+
+The only difference is the `k` passed to `search_hybrid`. The pool (20 per method) and the candidates stay the same.
+
 **Q: Do the keyword/semantic weights change which articles are candidates?**\
 A: No. Each method still returns its top `pool` (20). The weights only change how those ≤40 articles are **ordered** by RRF.
 
