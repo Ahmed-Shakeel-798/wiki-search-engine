@@ -28,5 +28,53 @@ services:
       timeout: 5s
       retries: 10
 
+  # ------------------------------------------------------------------------------------
+  # The packaged app (profile "app"). Plain `docker compose up -d` starts ONLY the database
+  # above, as before. To run everything with one command:
+  #
+  #     docker compose --profile app up
+  #
+  # setup: one-off job that loads the articles, embeds them and creates the search
+  #        functions (scripts/setup.py), then exits. Skips work already done, so the first
+  #        start takes ~15-25 min and later starts take seconds.
+  # api:   the search page and API on http://localhost:8000, started once setup succeeds.
+  # ------------------------------------------------------------------------------------
+  setup:
+    profiles: ["app"]
+    build: .
+    image: wiki-search-engine-app
+    command: ["python", "scripts/setup.py"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-wiki}
+      # Optional, for a quick trial with less data (see scripts/setup.py).
+      SETUP_LOAD_LIMIT: ${SETUP_LOAD_LIMIT:-}
+      SETUP_EMBED_COUNT: ${SETUP_EMBED_COUNT:-25000}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    profiles: ["app"]
+    build: .
+    image: wiki-search-engine-app
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-wiki}
+      # The models are baked into the image: never try to download anything at runtime.
+      HF_HUB_OFFLINE: "1"
+    ports:
+      # Change APP_PORT if 8000 is taken (e.g. by `uvicorn app:app` running locally).
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
 volumes:
   pgdata:
