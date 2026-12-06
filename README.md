@@ -1,5 +1,7 @@
 # Wiki Search Engine
 
+[![CI](https://github.com/Ahmed-Shakeel-798/wiki-search-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmed-Shakeel-798/wiki-search-engine/actions/workflows/ci.yml)
+
 **Lexical, dense and hybrid retrieval with cross-encoder reranking, built entirely inside PostgreSQL.**
 
 A search engine over all **241,787 articles** of Simple English Wikipedia. BM25 keyword search, vector search, rank fusion and the data all live in a single Postgres 17 instance. There is no Elasticsearch and no separate vector database. A thin FastAPI service embeds queries, optionally reranks results with a cross-encoder, and serves a search UI.
@@ -42,6 +44,12 @@ The **first start** does the full pipeline: build the app image, download the pi
 | `docker compose --profile app down -v` | Stop **and delete the data**; the next start rebuilds it |
 | `SETUP_LOAD_LIMIT=3000 SETUP_EMBED_COUNT=500 docker compose --profile app up` | Quick trial with a small subset (under a minute of setup). Use `down -v` before switching back to the full data |
 | `APP_PORT=8080 docker compose --profile app up` | Serve on another port |
+
+**Skip the image build** by using the ready-made image, which CI publishes after every passing build of `main`:
+
+```bash
+APP_IMAGE=ghcr.io/ahmed-shakeel-798/wiki-search-engine:latest docker compose --profile app up --no-build
+```
 
 Plain `docker compose up -d` (without `--profile app`) starts only the database, for working through the step-by-step setup below.
 
