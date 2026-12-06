@@ -1,0 +1,11 @@
+# Only what the image needs goes into the build context (see Dockerfile).
+.git
+.github
+.venv
+.env
+**/__pycache__
+**/*.pyc
+docs
+eval
+notes.md
+README.md
