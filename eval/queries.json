@@ -1,0 +1,39 @@
+{
+  "description": "Hand-labelled evaluation queries. Each query lists every article in the corpus whose main topic answers it; a hit is any of them in the top 10.",
+  "queries": [
+    {"category": "named entity", "query": "Apollo 13", "relevant": ["Apollo 13"]},
+    {"category": "named entity", "query": "Albert Einstein", "relevant": ["Albert Einstein"]},
+    {"category": "named entity", "query": "Mozart", "relevant": ["Wolfgang Amadeus Mozart"]},
+    {"category": "named entity", "query": "Eiffel Tower", "relevant": ["Eiffel Tower"]},
+    {"category": "named entity", "query": "Mount Everest", "relevant": ["Mount Everest"]},
+    {"category": "named entity", "query": "Charles Darwin", "relevant": ["Charles Darwin"]},
+    {"category": "named entity", "query": "Great Wall of China", "relevant": ["Great Wall of China"]},
+    {"category": "named entity", "query": "Louis Armstrong", "relevant": ["Louis Armstrong"]},
+    {"category": "named entity", "query": "Python programming language", "relevant": ["Python (programming language)"]},
+    {"category": "named entity", "query": "Black Death", "relevant": ["Black Death"]},
+
+    {"category": "question", "query": "who was the first person to walk on the moon", "relevant": ["Neil Armstrong", "Apollo 11"]},
+    {"category": "question", "query": "who painted the Mona Lisa", "relevant": ["Leonardo da Vinci", "Mona Lisa"]},
+    {"category": "question", "query": "how do plants make food from sunlight", "relevant": ["Photosynthesis"]},
+    {"category": "question", "query": "what is the largest planet in the solar system", "relevant": ["Jupiter"]},
+    {"category": "question", "query": "what causes earthquakes", "relevant": ["Earthquake", "Plate tectonics"]},
+    {"category": "question", "query": "who discovered penicillin", "relevant": ["Alexander Fleming", "Penicillin"]},
+    {"category": "question", "query": "who invented the telephone", "relevant": ["Alexander Graham Bell", "Telephone"]},
+    {"category": "question", "query": "why do apples fall to the ground", "relevant": ["Gravity", "Isaac Newton"]},
+    {"category": "question", "query": "who invented the light bulb", "relevant": ["Thomas Edison", "Light bulb"]},
+    {"category": "question", "query": "how do species change over time", "relevant": ["Evolution", "Natural selection"]},
+
+    {"category": "description", "query": "animals that produce light", "relevant": ["Bioluminescence", "Firefly", "Phengodidae"]},
+    {"category": "description", "query": "mountain that explodes", "relevant": ["Volcano"]},
+    {"category": "description", "query": "giant ocean wave caused by an earthquake", "relevant": ["Tsunami"]},
+    {"category": "description", "query": "the war between the north and south in america", "relevant": ["American Civil War"]},
+    {"category": "description", "query": "the sickness that killed many people in europe in the 1300s", "relevant": ["Black Death"]},
+    {"category": "description", "query": "insect that makes honey", "relevant": ["Honey bee"]},
+    {"category": "description", "query": "colours in the sky after rain", "relevant": ["Rainbow"]},
+    {"category": "description", "query": "huge river of ice that moves slowly", "relevant": ["Glacier"]},
+    {"category": "description", "query": "storm with very strong winds that forms over warm oceans", "relevant": ["Tropical cyclone"]},
+    {"category": "description", "query": "the study of stars and planets", "relevant": ["Astronomy"]},
+    {"category": "description", "query": "a shot that protects you from disease", "relevant": ["Vaccine"]},
+    {"category": "description", "query": "flying machine with wings and engines", "relevant": ["Airplane"]}
+  ]
+}
