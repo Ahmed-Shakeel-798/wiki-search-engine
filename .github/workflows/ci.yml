@@ -1,0 +1,60 @@
+# Smoke test of the packaged app: build the image, start database + setup job + API
+# with a small slice of the data, and check that every search mode answers.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # A small subset keeps the run to a few minutes (the full setup takes 10-20).
+      SETUP_LOAD_LIMIT: "3000"
+      SETUP_EMBED_COUNT: "500"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image
+        run: docker compose --profile app build
+
+      - name: Start database, setup job and API
+        # Returns once the setup job has finished, because the API waits for it.
+        run: docker compose --profile app up -d
+
+      - name: Wait for the API to be healthy
+        run: |
+          for i in $(seq 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose --profile app ps -q api)")
+            [ "$status" = healthy ] && exit 0
+            sleep 5
+          done
+          echo "API never became healthy (last status: $status)"; exit 1
+
+      - name: Search in every mode
+        run: |
+          curl -fsS -o /dev/null http://localhost:8000/
+          curl -fsS http://localhost:8000/health; echo
+          for mode in "mode=keyword" "mode=semantic" "mode=hybrid" "mode=hybrid&rerank=true"; do
+            curl -fsS "http://localhost:8000/search?q=music&k=3&${mode}" | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          assert d["results"], f"no results for {d}"
+          print(d["mode"], "reranked" if d["reranked"] else "", [r["title"] for r in d["results"]])
+          '
+          done
+
+      - name: Logs (on failure)
+        if: failure()
+        run: docker compose --profile app logs
+
+      - name: Clean up
+        if: always()
+        run: docker compose --profile app down -v
