@@ -21,6 +21,30 @@ On a hand-labelled set of 32 queries:
 - **Adding a cross-encoder reranker gives the best ranking quality** (MRR@10 0.588 → 0.740, Hit@1 0.44 → 0.62), at a cost of about 0.7 s per query on a CPU.
 - **Every database-side search finishes in under 100 ms** (median), including query embedding.
 
+## Quick start
+
+Requires only Docker. One command builds the app, downloads the data, sets up the database and starts the search page:
+
+```bash
+git clone https://github.com/Ahmed-Shakeel-798/wiki-search-engine.git
+cd wiki-search-engine
+docker compose --profile app up
+```
+
+Then open **http://localhost:8000**.
+
+The **first start** does the full pipeline: build the app image, download the pinned Wikipedia snapshot from Hugging Face, load 241,787 articles, embed the 25,000 longest, then build the indexes and search functions. It took 8.3 minutes after the image build on 4 CPU cores, and may take 10–20 minutes on a laptop; the setup log shows progress and time left. **Later starts take seconds**, because every step that's already done is skipped.
+
+| Command | What it does |
+|---|---|
+| `docker compose --profile app up -d` | Run in the background |
+| `docker compose --profile app down` | Stop. The data is kept |
+| `docker compose --profile app down -v` | Stop **and delete the data**; the next start rebuilds it |
+| `SETUP_LOAD_LIMIT=3000 SETUP_EMBED_COUNT=500 docker compose --profile app up` | Quick trial with a small subset (under a minute of setup). Use `down -v` before switching back to the full data |
+| `APP_PORT=8080 docker compose --profile app up` | Serve on another port |
+
+Plain `docker compose up -d` (without `--profile app`) starts only the database, for working through the step-by-step setup below.
+
 ## Key results
 
 | Method | Hit@1 | Hit@10 | MRR@10 | Median latency |
@@ -201,9 +225,9 @@ Every result shows its rank in each list (`keyword #14`, `semantic #1`), and whe
 - **Faster reranking.** A quantised or ONNX cross-encoder, a GPU, or adaptive depth (rerank fewer candidates when the fused top results agree).
 - **Query-adaptive fusion.** Results by query type suggest weighting keyword higher for short entity-like queries and semantic higher for long descriptive ones.
 
-## Reproducing
+## Reproducing step by step
 
-Requires Docker and Python 3.11+. The database image (PostgreSQL 17 with pg_textsearch 1.5.1 and pgvector 0.8.7) is pinned by digest.
+The [quick start](#quick-start) does all of this automatically. To run each stage by hand (for development, the evaluation, or the SQL lessons in `db/`), you need Docker and Python 3.11+. The database image (PostgreSQL 17 with pg_textsearch 1.5.1 and pgvector 0.8.7) is pinned by digest.
 
 ```bash
 docker compose up -d                                                    # ~4 GB image on first start
@@ -238,12 +262,15 @@ Responses include per-stage timings (`embed`, `rerank`, `total`). Snippets are r
 
 | Path | Contents |
 |---|---|
+| `Dockerfile`, `docker-compose.yml` | Packaged app: database, one-off setup job and API (`--profile app`) |
 | `app.py` | FastAPI service: query embedding, reranking, search UI |
 | `static/index.html` | Search UI (no framework, no build step) |
-| `db/05`–`08_*.sql` | Production indexes and the `search_keyword` / `search_semantic` / `search_hybrid` functions |
+| `db/app/*.sql` | Indexes and the `search_keyword` / `search_semantic` / `search_hybrid` functions, as applied by the setup job |
+| `db/05`–`08_*.sql` | The same indexes and functions as step-by-step lessons, with demo queries and timings |
 | `db/02`–`04b_*.sql` | Ablations: built-in full-text search vs BM25, title-weighting strategies |
 | `eval/queries.json` | Labelled evaluation queries |
 | `scripts/evaluate.py` | Quality and latency evaluation |
+| `scripts/setup.py` | Setup job: table, data, embeddings, indexes; skips steps already done |
 | `scripts/load.py`, `scripts/embed.py` | Data loading and embedding |
 | `scripts/search.py`, `scripts/rerank_demo.py` | Command-line search and a reranking walkthrough |
 | `notes.md` | Development notes |
